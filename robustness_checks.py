@@ -1,11 +1,12 @@
 """
 Robustness checks for credit_risk_model.py
 ------------------------------------------
-Three questions about the main model:
+Four questions about the main model:
   1. Does a plain logistic regression do almost as well?
   2. How much of the AUC comes from pricing variables? The interest rate may
      already reflect the lender's view of the applicant's risk.
   3. Are the predicted probabilities calibrated?
+  4. Does calibration change the expected-profit example?
 
 Needs Loan.csv in the same folder (see README).
 """
@@ -55,16 +56,26 @@ def evaluate(name, model, drop=()):
         "Brier score": brier_score_loss(y_test, p),
         "Mean predicted": p.mean(),
     })
+    return p
 
 
 evaluate("Logistic regression", logistic())
-evaluate("Random Forest", random_forest())
+p_main = evaluate("Random Forest", random_forest())
 evaluate("Random Forest, no interest rates", random_forest(), PRICING[:2])
 evaluate("Random Forest, no pricing variables", random_forest(), PRICING)
 evaluate("Logistic regression, no pricing variables", logistic(), PRICING)
-evaluate("Random Forest, calibrated",
-         CalibratedClassifierCV(random_forest(), method="isotonic", cv=5))
+p_calibrated = evaluate("Random Forest, calibrated",
+                        CalibratedClassifierCV(random_forest(), method="isotonic", cv=5))
 
 print(pd.DataFrame(rows).round(4).to_string(index=False))
 print(f"\nActual approval rate in the test set: {y_test.mean():.4f}")
 print("A calibrated model has a mean prediction close to this rate and a lower Brier score.")
+
+# Expected-profit example from credit_risk_model.py (first 100 test applications)
+amount = X_test["LoanAmount"].values[:100]
+rate = X_test["InterestRate"].values[:100]
+for name, p in [("main model", p_main[:100]), ("calibrated", p_calibrated[:100])]:
+    profit = p * amount * rate - (1 - p) * amount
+    chosen = profit > 0
+    print(f"Expected profit, {name}: {chosen.sum()} loans, "
+          f"{amount[chosen].sum():,.0f} EUR lent, {profit[chosen].sum():,.0f} EUR")

@@ -235,7 +235,7 @@ X_sample_scaled = X_test_scaled[:sample_size]
 BANK_BUDGET = 1_000_000  # available lending capital (EUR)
 
 # The approval probability stands in for the repayment probability. It is not
-# calibrated, and balanced class weights tend to push it upwards.
+# calibrated, so the euro amounts below are illustrative (see robustness_checks.py).
 prob_repay = best_rf_model.predict_proba(X_sample_scaled)[:, 1]
 prob_default = 1 - prob_repay
 
