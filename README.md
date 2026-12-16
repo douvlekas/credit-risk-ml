@@ -1,74 +1,76 @@
-# Credit Risk Assessment with Machine Learning
+# Loan Approval Scoring with Machine Learning
 
-An end-to-end credit decisioning pipeline in Python: a tuned Random Forest that scores loan applications, explains every decision with SHAP, audits itself for age bias and allocates a fixed lending budget to maximize risk-adjusted return.
+An academic project in Python: a Random Forest that scores loan applications, explains individual decisions with SHAP, checks approval rates by age group and illustrates a simple expected-profit rule for choosing loans.
 
-*Academic project – MSc Business Mathematics (NKUA & AUEB), course: Machine Learning & AI in Economics and Entrepreneurship.*
+*MSc Business Mathematics (NKUA & AUEB), course: Machine Learning & AI in Economics and Entrepreneurship.*
 
-## Business problem
-
-Every lending decision carries two costs:
-- **Wrongly rejecting** a creditworthy applicant: lost interest income (opportunity cost)
-- **Wrongly approving** a weak applicant: lost capital (default risk)
-
-The goal is to replace judgment-based approvals with a data-driven model that is **accurate, explainable, fair and capital-aware**.
+> **Scope.** The target is the *approval decision* in a *synthetic* dataset, not observed default. The model output is therefore an approval score, not a probability of default (PD).
 
 ## Data
 
-- [Financial Risk for Loan Approval](https://www.kaggle.com/datasets/lorenzozoppelletto/financial-risk-for-loan-approval) (Kaggle, synthetic): **20,000 applications, 33 variables**
-- Target: `LoanApproved` (approx. 3 rejections for every approval)
-- `RiskScore` removed to prevent **data leakage**
-- One-hot encoding (33 → 44 features), standardization, 80/20 train/test split
+- [Financial Risk for Loan Approval](https://www.kaggle.com/datasets/lorenzozoppelletto/financial-risk-for-loan-approval) (Kaggle, synthetic): 20,000 applications
+- Target: `LoanApproved` (about 3 rejections for every approval)
+- `RiskScore` removed to limit data leakage, because it is itself a risk assessment of the application
+- One-hot encoding (33 → 44 features), 80/20 train/test split
 
-## Methodology
+## Method
 
 | Step | Technique |
 |---|---|
-| Class imbalance | Cost-sensitive learning (`class_weight='balanced'`) |
-| Tuning | `GridSearchCV`, 5-fold cross-validation, macro-F1 scoring (best: 200 trees, max depth 20) |
+| Class imbalance | `class_weight='balanced'` |
+| Tuning | `GridSearchCV`, 5-fold cross-validation, macro-F1 (best: 200 trees, max depth 20) |
 | Evaluation | Confusion matrix, precision/recall, ROC–AUC |
-| Explainability | Global feature importance + **SHAP** waterfall for an individual rejected applicant |
-| Fairness | **Disparate Impact Ratio** vs. the four-fifths (80%) rule, by age group |
-| Capital allocation | Expected profit per loan from model probabilities → ROI ranking → greedy allocation under a €1M budget |
+| Explainability | Feature importance and a SHAP waterfall for one rejected applicant |
+| Fairness | Disparate Impact Ratio by age group |
+| Loan selection | Expected profit per loan, ranked by return, under a budget cap |
 
 ## Results (hold-out test set, 4,000 applications)
 
 | Metric | Value |
 |---|---|
-| ROC–AUC | **0.98** |
-| Accuracy | **92.2%** |
-| Recall on creditworthy applicants | **79% → 88%** after cost-sensitive tuning |
-| High-risk applications correctly rejected | 2,786 |
-| Bad loans approved (false positives) | 197 |
+| ROC–AUC | 0.98 |
+| Accuracy | 92.2% (always predicting "reject" would give 74.6%) |
+| Recall on approved applications | 88% (79% before class weighting and tuning) |
+| Precision on approved applications | 82% |
 
 ![Confusion matrix](images/confusion_matrix.png)
 
-**Key driver:** Total Debt-to-Income ratio (DTI) is the single most important feature, ahead of annual and monthly income. What an applicant already owes matters more than what they earn.
+An AUC of 0.98 is higher than I would expect on real lending data. The data is synthetic, and `InterestRate` may already reflect the applicant's risk, so I read this figure as an upper bound and not as evidence of production quality.
 
-### Explainability – why was this applicant rejected?
+**Most important feature:** total debt-to-income ratio, followed by annual and monthly income.
+
+### Why was this applicant rejected?
 
 ![SHAP waterfall](images/shap_rejected_applicant.png)
 
-A high requested interest rate and a borderline DTI pushed this application below the approval threshold, while a long credit history partially offset them. Explanations like this one support transparency requirements for adverse credit decisions.
+A high interest rate contributed most to the rejection, followed by the debt-to-income ratio. Income and a long credit history partly offset them. SHAP describes how the model reached its score. It does not show causes.
 
-### Fairness audit
+### Approval rates by age
 
-| Group | Approval rate |
+| Group | Approval rate (model) |
 |---|---|
 | Age < 30 | 16.3% |
 | Age ≥ 30 | 30.3% |
-| **Disparate Impact Ratio** | **0.54** (threshold: 0.80) |
+| **Disparate Impact Ratio** | **0.54** |
 
-The model **fails the four-fifths rule**: it inherits historical bias against younger applicants and would require remediation (re-weighting, threshold adjustment or feature review) before production use.
+The ratio is well below the 0.80 rule of thumb, so the gap needs investigation. On its own it does not prove bias: income, experience and credit history also differ with age. The script compares the gap with the one already in the data.
 
-### Portfolio optimization
+### Expected-profit rule (illustration)
 
-From a sample of 100 new applications and a **€1,000,000** lending budget, the allocation approved **15 loans (€237,156)** with an **expected risk-adjusted net profit of €31,734**. Some applicants with good profiles were declined because their return did not justify the risk.
+Out of 100 test applications, 15 had positive expected profit (€237,156 lent, €31,734 expected profit). The €1,000,000 budget was never reached, so it did not affect the choice of loans.
 
 ## Limitations
 
-- The target is loan *approval*, not observed *default*, so the approval probability acts as a proxy for PD.
-- Expected profit assumes **LGD = 100%** and no separate EAD model. A Basel/IFRS 9-style extension would model PD, LGD and EAD separately.
-- The data is synthetic, so the results show the method and are not a production benchmark.
+- **Not a PD model.** The approval probability stands in for the repayment probability.
+- **Uncalibrated probabilities.** Balanced class weights push the approval probability up (the SHAP base value is 0.50, while about 25% of applications are approved). The expected profit is probably overstated.
+- **Simplified profit.** One year of interest, LGD = 100%, no loan duration or amortization.
+- **Possible remaining leakage** through `InterestRate` and the variables computed from it.
+- **Synthetic data**, so the results show the method and not real performance.
+
+## Next steps
+
+- `robustness_checks.py` compares the model with a logistic regression, removes the pricing variables and checks calibration
+- Repeat the exercise on data with observed defaults
 
 ## How to run
 
@@ -76,8 +78,9 @@ From a sample of 100 new applications and a **€1,000,000** lending budget, the
 pip install -r requirements.txt
 # download Loan.csv from Kaggle into this folder
 python credit_risk_model.py
+python robustness_checks.py
 ```
-Charts are saved to `images/`.
 
-## Tech stack
+## Tools
+
 Python · pandas · NumPy · scikit-learn · SHAP · matplotlib · seaborn

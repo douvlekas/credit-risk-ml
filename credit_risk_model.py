@@ -1,13 +1,14 @@
 """
-Credit Risk Assessment with Machine Learning
---------------------------------------------
-End-to-end credit decisioning pipeline:
+Loan Approval Scoring with Machine Learning
+-------------------------------------------
+End-to-end academic pipeline. The target is the approval decision in the data,
+not observed default, so the output is an approval score and not a PD.
   1. Data preparation (leakage control, one-hot encoding, scaling)
   2. Random Forest with cost-sensitive learning + GridSearchCV (5-fold CV)
   3. Evaluation (classification report, confusion matrix, ROC/AUC)
   4. Explainability (feature importance, SHAP waterfall for a rejected applicant)
   5. Fairness audit (Disparate Impact Ratio, four-fifths rule)
-  6. Capital-constrained loan portfolio optimization (risk-adjusted ROI, greedy)
+  6. Illustrative loan selection by expected profit under a budget cap
 
 Dataset: "Financial Risk for Loan Approval" (Kaggle, synthetic, 20,000 records)
 https://www.kaggle.com/datasets/lorenzozoppelletto/financial-risk-for-loan-approval
@@ -38,7 +39,8 @@ df = pd.read_csv("Loan.csv")
 if "ApplicationDate" in df.columns:
     df = df.drop(["ApplicationDate"], axis=1)
 
-# RiskScore is removed to prevent data leakage (it is derived from the outcome)
+# RiskScore is removed to limit data leakage: it is itself a risk assessment of
+# the application and is closely tied to the approval decision
 X = df.drop(["LoanApproved", "RiskScore"], axis=1)
 y = df["LoanApproved"]
 
@@ -61,9 +63,15 @@ print(f"Features after encoding: {X_encoded.shape[1]}")
 # ---------------------------------------------------------------------------
 # 2. Model: Random Forest + hyperparameter tuning
 # ---------------------------------------------------------------------------
+# Baseline: default Random Forest without class weights, for comparison
+baseline = RandomForestClassifier(random_state=42).fit(X_train_scaled, y_train)
+print("\nBaseline Random Forest (test set)")
+print(classification_report(y_test, baseline.predict(X_test_scaled)))
+
 print("\nHyperparameter tuning (GridSearchCV, 5-fold CV)...")
 
-# class_weight='balanced' -> cost-sensitive learning for the 3:1 class imbalance
+# class_weight='balanced' reweights the classes for the 3:1 imbalance. The weights
+# are inverse class frequencies, not actual lending costs.
 rf_base = RandomForestClassifier(random_state=42, class_weight="balanced")
 
 param_grid = {
@@ -150,7 +158,7 @@ client_ranking = pd.DataFrame({
     "Model_Prediction": y_pred_best,
     "Approval_Probability (%)": y_probabilities * 100,
 })
-print("\nTop 5 applicants by creditworthiness:")
+print("\nTop 5 applicants by approval score:")
 print(client_ranking.sort_values(by="Approval_Probability (%)", ascending=False).head(5))
 
 # Explain why a specific applicant was rejected
@@ -202,31 +210,42 @@ print(f"Approval rate, age >= 30: {approval_rate_older * 100:.2f}%")
 disparate_impact = approval_rate_young / approval_rate_older if approval_rate_older > 0 else 0
 print(f"Disparate Impact Ratio: {disparate_impact:.3f}")
 
-# Four-fifths (80%) rule
+# Is the gap already in the data, or does the model add to it?
+actual_young = y_test[young_mask].mean()
+actual_older = y_test[older_mask].mean()
+print(f"Actual approval rate in the data, age < 30:  {actual_young * 100:.2f}%")
+print(f"Actual approval rate in the data, age >= 30: {actual_older * 100:.2f}%")
+print(f"Ratio in the data: {actual_young / actual_older:.3f}")
+
+# Four-fifths (80%) rule of thumb. It comes from US employment guidelines and is
+# used here as a screening indicator, not as a legal test for credit.
 if disparate_impact >= 0.8:
-    print("RESULT: Model passes the four-fifths rule.")
+    print("RESULT: DIR is at or above 0.80.")
 else:
-    print("WARNING (BIAS): DIR below 0.80 - model disadvantages applicants under 30.")
+    print("WARNING: DIR below 0.80 - lower approval rate for applicants under 30, needs investigation.")
 
 # ---------------------------------------------------------------------------
-# 6. Capital-constrained portfolio optimization
+# 6. Illustrative loan selection by expected profit
 # ---------------------------------------------------------------------------
-print("\nLoan portfolio optimization")
+print("\nLoan selection by expected profit (illustrative)")
 sample_size = 100
 X_sample = X_test.iloc[:sample_size].copy()
 X_sample_scaled = X_test_scaled[:sample_size]
 
 BANK_BUDGET = 1_000_000  # available lending capital (EUR)
 
+# The approval probability stands in for the repayment probability. It is not
+# calibrated, and balanced class weights tend to push it upwards.
 prob_repay = best_rf_model.predict_proba(X_sample_scaled)[:, 1]
 prob_default = 1 - prob_repay
 
-# Expected profit = P(repay) * interest income - P(default) * principal  (assumes LGD = 100%)
+# Expected profit = P(repay) * one year of interest - P(default) * principal
+# (assumes LGD = 100% and ignores loan duration and amortization)
 loan_amounts = X_sample["LoanAmount"].values
 interest_rates = X_sample["InterestRate"].values
 expected_profit = (prob_repay * (loan_amounts * interest_rates)) - (prob_default * loan_amounts)
 
-# Risk-adjusted return per euro lent
+# Expected return per euro lent
 roi = expected_profit / loan_amounts
 
 optimization_df = pd.DataFrame({
@@ -237,7 +256,7 @@ optimization_df = pd.DataFrame({
     "ROI": roi,
 }).sort_values(by="ROI", ascending=False)
 
-# Greedy allocation: approve highest-ROI loans with positive expected profit within budget
+# Greedy rule: take loans with positive expected profit, best ROI first, within budget
 approved_loans, total_spent, total_expected_profit = [], 0, 0
 for _, row in optimization_df.iterrows():
     if row["Expected_Profit"] > 0 and (total_spent + row["Loan_Amount"]) <= BANK_BUDGET:
@@ -247,5 +266,6 @@ for _, row in optimization_df.iterrows():
 
 print(f"Available budget:       {BANK_BUDGET:,.2f} EUR")
 print(f"Capital allocated:      {total_spent:,.2f} EUR")
+print(f"Budget binding:         {(optimization_df.loc[optimization_df.Expected_Profit > 0, 'Loan_Amount'].sum()) > BANK_BUDGET}")
 print(f"Loans approved:         {len(approved_loans)} of {sample_size}")
 print(f"Expected net profit:    {total_expected_profit:,.2f} EUR")
